@@ -18,5 +18,5 @@ qrcode==8.0
 redis==5.2.1
 sentry-sdk[flask]==2.19.2
 SQLAlchemy==2.0.36
-webauthn==2.0.0
+webauthn==3.0.1
 Werkzeug==3.1.3
