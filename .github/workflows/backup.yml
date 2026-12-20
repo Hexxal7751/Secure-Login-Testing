@@ -34,7 +34,7 @@ jobs:
               --passphrase "$PASSPHRASE" -o "backup-$(date -u +%F).dump.gpg" backup.dump
           shred -u backup.dump
       - name: Keep it for 14 days
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: database-backup
           path: backup-*.dump.gpg
