@@ -320,6 +320,11 @@
     $$('details.lang[open]').forEach(d => { if (!d.contains(e.target)) d.removeAttribute('open'); });
   });
 
+  // Installable app: the service worker keeps the styles and an offline page available
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => {}); });
+  }
+
   particles(); pointerFx();
   window.SL = { toast };
 })();

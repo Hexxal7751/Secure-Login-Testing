@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Confirm it’s you - Secure Login Testing{% endblock %}
+{% block header_actions %}
+<a class="btn btn-ghost btn-sm" href="{{ url_for('account') }}">{{ icon('back') }}<span>Account</span></a>
+{% endblock %}
+{% block content %}
+<div class="auth">
+  <section class="card" data-tilt="4">
+    <div class="card-in stg">
+      <div class="hero-ic">{{ icon('fingerprint') }}</div>
+      <h1 data-split>Confirm it’s you</h1>
+      <p class="sub">This change is sensitive, so please confirm it with your passkey. It stays confirmed for a few minutes.</p>
+      <div data-passkey data-mode="auth"
+           data-begin="{{ url_for('stepup_passkey_begin') }}"
+           data-complete="{{ url_for('stepup_passkey_complete') }}">
+        <div class="orbwrap">
+          <div class="orb" data-state="idle">{{ icon('fingerprint', 'o-fp') }}{{ icon('check', 'o-ok') }}{{ icon('x', 'o-err') }}</div>
+          <p class="status" aria-live="polite">Ready when you are.</p>
+        </div>
+        <button type="button" class="btn btn-primary btn-block" data-pk-go>{{ icon('fingerprint') }}<span>Verify with passkey</span></button>
+      </div>
+      <p class="alt">Lost your passkey? <a href="{{ url_for('recovery_login', kind='passkey') }}">Use a recovery code</a> after signing in again.</p>
+      <div class="divider"><a class="linkbtn" href="{{ url_for('account') }}">Cancel</a></div>
+    </div>
+  </section>
+</div>
+{% endblock %}

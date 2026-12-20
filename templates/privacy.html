@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Privacy - Secure Login Testing{% endblock %}
+{% block content %}
+<div class="auth wide">
+  <section class="card">
+    <div class="card-in prose">
+      <h1>Privacy Policy</h1>
+      <p><em>Secure Login Testing is a demonstration project. This page explains in plain words what it stores. It is not legal advice; adapt it before using the project for real customers.</em></p>
+
+      <h2>What we store about you</h2>
+      <ul>
+        <li><b>Account:</b> your username, your email address (if you give one or sign in with a provider), and your password as a one-way bcrypt hash. We can't read your password.</li>
+        <li><b>Sign-in methods:</b> the secret of your authenticator app, hashes of your recovery codes, the public part of your passkeys (name, creation and last-use time), and an id for each linked Google, GitHub or Microsoft account.</li>
+        <li><b>Sign-in history and security events:</b> time, device type (for example "Chrome on Android"), IP address and an approximate location (city and country) for sign-ins, plus events such as password changes or failed sign-ins.</li>
+        <li><b>Short-lived items:</b> email codes (stored only as hashes) and trusted-device tokens (stored only as hashes).</li>
+      </ul>
+
+      <h2>How long we keep it</h2>
+      <ul>
+        <li>Security events: {{ event_days }} days. Sign-in history: {{ session_days }} days.</li>
+        <li>Trusted devices: 30 days. Email codes: minutes (old ones are deleted within 2 days).</li>
+        <li>Sign-ups that are never finished: deleted after 24 hours.</li>
+        <li>Everything else until you delete your account. Deleting it removes your account, passkeys, codes and history from the database.</li>
+      </ul>
+
+      <h2>Who else handles data</h2>
+      <ul>
+        <li><b>Hosting and database:</b> Render and Supabase.</li>
+        <li><b>Email:</b> the email provider that delivers your codes and alerts sees your address and the message.</li>
+        <li><b>Sign-in providers</b> (Google, GitHub, Microsoft) only if you use them.</li>
+        <li><b>Location lookup:</b> your IP address is sent to ipwho.is to find a rough location (can be switched off).</li>
+        <li><b>Password check:</b> only the first 5 characters of a hash of your password are sent to the Pwned Passwords service, never the password.</li>
+        <li><b>Human check:</b> Cloudflare Turnstile on sign-up and password reset, when enabled.</li>
+        <li><b>Error reports:</b> Sentry, when enabled. Form contents, cookies and passwords are removed before a report is sent.</li>
+      </ul>
+
+      <h2>Cookies and storage</h2>
+      <p>We use a session cookie (needed to stay signed in), an optional "trusted device" cookie, a language cookie and your browser's local storage for the light/dark theme. There are no advertising or analytics cookies.</p>
+
+      <h2>Your choices</h2>
+      <p>Sign in and open <b>Account &amp; security</b> to download your data, remove trusted devices, sign out other devices or delete your account. Questions: open an issue on the project's GitHub page.</p>
+    </div>
+  </section>
+</div>
+{% endblock %}

@@ -318,6 +318,8 @@ ES = {
     'You must complete Passkey verification first!': '¡Primero debes completar la verificación de la clave de acceso!',
     'That password has appeared in a known data breach. Please choose a different one.': 'Esa contraseña ha aparecido en una filtración de datos conocida. Elige otra distinta.',
     'Services are operational': 'Los servicios funcionan',
+    'Privacy': 'Privacidad',
+    'Terms': 'Términos',
 }
 
 

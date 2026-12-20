@@ -1,6 +1,6 @@
 -- Supabase / PostgreSQL Row-Level Security for Secure Login Testing.
--- Safe to run more than once. The app also creates/updates these tables itself on
--- startup, so you only need this file to enable and (re)apply the policies.
+-- Safe to run more than once. The tables themselves are created by the Alembic migrations
+-- (see migrations/); this file enables and (re)applies the row-level-security policies.
 
 -- 1) Tables (same shape the app creates)
 CREATE TABLE IF NOT EXISTS users (
@@ -94,6 +94,16 @@ CREATE TABLE IF NOT EXISTS security_events (
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS disabled BOOLEAN DEFAULT FALSE;
 
+CREATE TABLE IF NOT EXISTS oauth_identities (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    provider VARCHAR(20) NOT NULL,
+    subject TEXT NOT NULL,
+    email TEXT,
+    created_at TIMESTAMP NOT NULL,
+    UNIQUE (provider, subject)
+);
+
 -- 2) Helper functions (the app sets app.current_user_id / app.is_admin per connection)
 CREATE OR REPLACE FUNCTION get_session_user_id()
 RETURNS INTEGER AS $$
@@ -126,6 +136,7 @@ ALTER TABLE recovery_codes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE user_sessions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE trusted_devices ENABLE ROW LEVEL SECURITY;
 ALTER TABLE security_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE oauth_identities ENABLE ROW LEVEL SECURITY;
 
 -- 4) users policies
 DROP POLICY IF EXISTS users_select_policy ON users;
@@ -195,5 +206,11 @@ CREATE POLICY trusted_devices_admin_policy ON trusted_devices
 
 DROP POLICY IF EXISTS security_events_admin_policy ON security_events;
 CREATE POLICY security_events_admin_policy ON security_events
+    FOR ALL
+    USING (is_admin());
+
+-- 9) oauth_identities: server (admin mode) only
+DROP POLICY IF EXISTS oauth_identities_admin_policy ON oauth_identities;
+CREATE POLICY oauth_identities_admin_policy ON oauth_identities
     FOR ALL
     USING (is_admin());

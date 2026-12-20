@@ -22,3 +22,51 @@ jobs:
         run: pip install -r requirements-dev.txt
       - name: Run the tests
         run: python -m pytest
+
+  # Runs the migrations and the database layer against a real Postgres.
+  migrations:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      SUPABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+      FLASK_PASS: ci-secret
+      AUTO_MIGRATE: "false"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Build a brand-new database
+        run: alembic upgrade head
+      - name: Roll the last migration back and apply it again
+        run: |
+          alembic downgrade -1
+          alembic upgrade head
+      - name: Running it twice changes nothing
+        run: alembic upgrade head
+      - name: A database made by the old startup code adopts the baseline
+        run: |
+          python - <<'PY'
+          import os, psycopg2
+          conn = psycopg2.connect(os.environ["SUPABASE_URL"])
+          conn.autocommit = True
+          conn.cursor().execute("DROP TABLE alembic_version")
+          PY
+          alembic upgrade head
+      - name: Check the database layer against real Postgres
+        run: python scripts/db_smoke.py

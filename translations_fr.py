@@ -318,6 +318,8 @@ FR = {
     'You must complete Passkey verification first!': 'Vous devez d’abord terminer la vérification de la clé d’accès !',
     'That password has appeared in a known data breach. Please choose a different one.': 'Ce mot de passe est apparu dans une fuite de données connue. Veuillez en choisir un autre.',
     'Services are operational': 'Les services sont opérationnels',
+    'Privacy': 'Confidentialité',
+    'Terms': 'Conditions',
 }
 
 

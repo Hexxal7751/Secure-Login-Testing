@@ -93,7 +93,7 @@ def delete_account():
                     error = "Invalid 2FA code! Please try again."
 
             # ---- passkey / google are completed by their own endpoints ----
-            elif current in ("passkey", "google"):
+            elif current in ("passkey", "google", "social"):
                 error = "Use the button on this page to complete this step."
 
             # ---- final confirmation ----
@@ -132,6 +132,8 @@ def delete_account():
         error=error,
         username=user["username"],
         needs_email=not user.get("email"),
+        social_provider=user.get("auth_provider"),
+        social_label=SOCIAL_LABELS.get(user.get("auth_provider"), ""),
         masked_email=mask_email(target) if target else "",
         code_sent=has_active_code(user["id"], "delete"),
         csrf_token=generate_csrf_token(),
@@ -238,6 +240,8 @@ def forgot_password():
         email = request.form.get("email", "").strip().lower()
         if not validate_csrf_token():
             error = "Invalid request. Please try again."
+        elif not verify_turnstile():
+            error = TURNSTILE_ERROR
         elif not validate_email(email) or len(email) > 254:
             error = "Please enter a valid email address."
         else:
@@ -343,6 +347,7 @@ def account():
         "current": r["id"] == current,
     } for r in rows]
     passkeys = get_user_passkeys(user["id"])
+    linked = {i["provider"] for i in list_identities(user["id"])}
     return render_template(
         "account.html",
         username=user["username"],
@@ -355,6 +360,9 @@ def account():
         sessions=sessions,
         other_active=sum(1 for x in sessions if x["active"] and not x["current"]),
         trusted=list_trusted_devices(user["id"]),
+        social=[{"key": p, "label": SOCIAL_LABELS[p], "linked": p in linked, "enabled": social_enabled(p)}
+                for p in SOCIAL_LABELS if social_enabled(p) or p in linked],
+        login_methods=login_methods(user),
         is_admin=is_admin_user(user),
         csrf_token=generate_csrf_token(),
     )
@@ -406,6 +414,7 @@ def sessions_signout_others():
 @login_required
 @two_factor_required
 @passkey_verified_required
+@stepup_required("account")
 @limiter.limit("5 per minute", methods=["POST"])
 def regenerate_recovery_codes():
     user = acct_user()
@@ -507,6 +516,7 @@ def passkey_rename():
 @login_required
 @two_factor_required
 @passkey_verified_required
+@stepup_required("manage_passkeys")
 def passkey_delete():
     user = acct_user()
     if not user:
@@ -534,6 +544,7 @@ def passkey_delete():
 @login_required
 @two_factor_required
 @passkey_verified_required
+@stepup_required("account")
 def google_unlink():
     user = acct_user()
     if not user:
@@ -542,7 +553,7 @@ def google_unlink():
         flash("Invalid request. Please try again.", "error")
     elif not user.get("google_sub"):
         flash("No Google account is linked.", "warning")
-    elif not user.get("password"):
+    elif login_methods(user) <= 1:
         flash("Google is your only way to sign in, so it can't be unlinked.", "error")
     else:
         db_run("UPDATE users SET google_sub = NULL WHERE id = %s", (user["id"],), admin=True)
@@ -550,6 +561,68 @@ def google_unlink():
         log_event("google_unlinked", {"user_id": user["id"]}, "WARNING")
         flash("Google account unlinked.", "success")
     return redirect(url_for("account"))
+
+
+# ----- step-up: confirm with the passkey again before sensitive changes ------------
+def _safe_next(path, default):
+    ok = isinstance(path, str) and path.startswith("/") and not path.startswith("//") and "\\" not in path
+    return path if ok else default
+
+
+@app.route("/account/stepup")
+@login_required
+@two_factor_required
+@passkey_verified_required
+def stepup():
+    if stepup_fresh():
+        return redirect(_safe_next(session.pop("stepup_next", None), url_for("account")))
+    return render_template("stepup.html", csrf_token=generate_csrf_token())
+
+
+@app.route("/account/stepup/passkey/begin", methods=["POST"])
+@login_required
+def stepup_passkey_begin():
+    if not validate_csrf_token():
+        return _json_error("Invalid CSRF token", 403)
+    try:
+        user = get_user_by_id(session["user_id"])
+        passkeys = get_user_passkeys(user["id"]) if user else []
+        if "passkey_verified" not in session or not passkeys:
+            return _json_error("This step isn't available.", 403)
+        options = generate_authentication_options(
+            rp_id=RP_ID,
+            allow_credentials=[PublicKeyCredentialDescriptor(id=base64url_to_bytes(p["credential_id"])) for p in passkeys],
+            user_verification=UserVerificationRequirement.REQUIRED)
+        session["stepup_challenge"] = bytes_to_base64url(options.challenge)
+        return jsonify({"publicKey": json.loads(options_to_json(options))})
+    except Exception:
+        logging.error("Error in stepup_passkey_begin")
+        traceback.print_exc()
+        return _json_error("Could not start passkey check.", 500)
+
+
+@app.route("/account/stepup/passkey/complete", methods=["POST"])
+@login_required
+def stepup_passkey_complete():
+    if not validate_csrf_token():
+        return _json_error("Invalid CSRF token", 403)
+    try:
+        if "passkey_verified" not in session:
+            return _json_error("This step isn't available.", 403)
+        data = request.get_json()
+        if not data:
+            return _json_error("No data provided", 400)
+        passkey = get_passkey_by_credential_id(data["id"], session["user_id"])
+        if not passkey:
+            return _json_error("Invalid credential", 400)
+        verification = _verify_assertion(data, passkey, session.pop("stepup_challenge", ""), require_uv=True)
+        update_passkey_sign_count(data["id"], verification.new_sign_count, session["user_id"])
+        mark_stepup()
+        return jsonify({"redirect": _safe_next(session.pop("stepup_next", None), url_for("account"))})
+    except Exception:
+        logging.error("Error in stepup_passkey_complete")
+        traceback.print_exc()
+        return _json_error("Passkey verification failed. Please try again.", 400)
 
 
 # ----- trusted devices -------------------------------------------------------
@@ -574,6 +647,7 @@ def trusted_revoke():
 @login_required
 @two_factor_required
 @passkey_verified_required
+@stepup_required()
 @limiter.limit("30 per hour", methods=["POST"])
 def replace_authenticator():
     user = acct_user()
@@ -647,6 +721,7 @@ def replace_authenticator():
 @login_required
 @two_factor_required
 @passkey_verified_required
+@stepup_required("account")
 @limiter.limit("5 per hour", methods=["POST"])
 def export_data():
     user = acct_user()
@@ -725,6 +800,7 @@ def _act_abort(message):
 @login_required
 @two_factor_required
 @passkey_verified_required
+@stepup_required()
 @limiter.limit("30 per hour", methods=["POST"])
 def change_password():
     user = acct_user()
@@ -804,6 +880,7 @@ def change_password():
 @login_required
 @two_factor_required
 @passkey_verified_required
+@stepup_required()
 @limiter.limit("30 per hour", methods=["POST"])
 def change_email():
     user = acct_user()

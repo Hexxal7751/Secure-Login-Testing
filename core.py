@@ -53,6 +53,8 @@ from webauthn.helpers.structs import (
 from webauthn.helpers import base64url_to_bytes, bytes_to_base64url
 
 from security_logging import log_security_event
+import emails
+from db_migrate import run_migrations
 from security_middleware import validate_email
 
 # Load environment variables
@@ -256,7 +258,9 @@ def asset_url(filename):
 
 @app.context_processor
 def inject_nonce():
-    return {"csp_nonce": get_nonce(), "asset": asset_url}
+    return {"csp_nonce": get_nonce(), "asset": asset_url,
+            "turnstile_site_key": TURNSTILE_SITE_KEY if turnstile_enabled() else "",
+            "social_providers": [{"key": p, "label": SOCIAL_LABELS[p]} for p in SOCIAL_LABELS if social_enabled(p)]}
 
 
 @app.before_request
@@ -314,14 +318,15 @@ def log_request_timing(response):
 @app.after_request
 def add_security_headers(response):
     nonce = get_nonce()
+    cf = " https://challenges.cloudflare.com" if turnstile_enabled() else ""
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; "
-        f"script-src 'self' 'nonce-{nonce}' https://cdn.jsdelivr.net; "
+        f"script-src 'self' 'nonce-{nonce}' https://cdn.jsdelivr.net{cf}; "
         f"style-src 'self' 'nonce-{nonce}' https://cdn.jsdelivr.net https://fonts.googleapis.com; "
         "font-src 'self' https://fonts.gstatic.com; "
         "img-src 'self' data:; "
-        "connect-src 'self'; "
-        "frame-src 'none'; "
+        f"connect-src 'self'{cf}; "
+        f"frame-src {cf.strip() or chr(39) + 'none' + chr(39)}; "
         "object-src 'none'; "
         "base-uri 'self'"
     )
@@ -339,9 +344,10 @@ def add_security_headers(response):
         response.headers.pop("Pragma", None)
         response.headers.pop("Expires", None)
     else:
-        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
-        response.headers["Pragma"] = "no-cache"
-        response.headers["Expires"] = "0"
+        if "Cache-Control" not in response.headers:      # pages are never cached; a route may set its own (sw.js, manifest)
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+            response.headers["Pragma"] = "no-cache"
+            response.headers["Expires"] = "0"
         log_request_timing(response)
     return compress_response(response)
 
@@ -371,44 +377,6 @@ def _connect():
     if not url:
         raise RuntimeError("SUPABASE_URL is not set")
     return psycopg2.connect(url, connect_timeout=10)
-
-
-def get_db_connection(user_id=None):
-    if user_id is None and has_request_context() and "user_id" in session:
-        user_id = session["user_id"]
-
-    conn = _connect()
-
-    if user_id is not None:
-        with conn.cursor() as cur:
-            cur.execute("SET app.current_user_id = %s", (str(user_id),))
-            conn.commit()
-    else:
-        with conn.cursor() as cur:
-            cur.execute("SET app.is_admin = true")
-            conn.commit()
-    return conn
-
-
-def get_admin_connection():
-    """Connection that always runs in admin mode (inserts, deletes, lookups)."""
-    conn = _connect()
-    with conn.cursor() as cur:
-        cur.execute("SET app.is_admin = true")
-        conn.commit()
-    return conn
-
-
-def reset_connection_context(conn):
-    try:
-        with conn.cursor() as cur:
-            cur.execute("RESET app.current_user_id")
-            cur.execute("RESET app.is_admin")
-            conn.commit()
-    except Exception as e:
-        app.logger.error(f"Error resetting connection context: {e}")
-    finally:
-        conn.close()
 
 
 # ----- connection pool: connections are opened once and reused ------------------------------
@@ -530,120 +498,15 @@ def db_batch(statements, admin=True, user_id=None):
         _note_db(started, True)
 
 
-def create_users_table():
-    """Create tables and add any missing columns. Safe to run every start."""
-    conn = get_admin_connection()
-    try:
-        cur = conn.cursor()
-        statements = [
-            """CREATE TABLE IF NOT EXISTS users (
-                id SERIAL PRIMARY KEY,
-                username VARCHAR(100) UNIQUE NOT NULL,
-                password TEXT,
-                passkey_enabled BOOLEAN DEFAULT FALSE,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                failed_login_attempts INTEGER DEFAULT 0,
-                account_locked_until TIMESTAMP
-            )""",
-            "ALTER TABLE users ADD COLUMN IF NOT EXISTS secret TEXT",
-            "ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login TIMESTAMP DEFAULT CURRENT_TIMESTAMP",
-            "ALTER TABLE users ADD COLUMN IF NOT EXISTS passkey_enabled BOOLEAN DEFAULT FALSE",
-            "ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT",
-            "ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN DEFAULT FALSE",
-            "ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub TEXT",
-            "ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_provider VARCHAR(10) DEFAULT 'password'",
-            "ALTER TABLE users ALTER COLUMN password DROP NOT NULL",
-            "CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub_key ON users (google_sub) WHERE google_sub IS NOT NULL",
-            "CREATE UNIQUE INDEX IF NOT EXISTS users_email_verified_key ON users (lower(email)) WHERE email_verified",
-            """CREATE TABLE IF NOT EXISTS passkeys (
-                id SERIAL PRIMARY KEY,
-                user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
-                credential_id TEXT UNIQUE NOT NULL,
-                public_key TEXT NOT NULL,
-                sign_count INTEGER DEFAULT 0,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )""",
-            """CREATE TABLE IF NOT EXISTS email_codes (
-                id SERIAL PRIMARY KEY,
-                user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
-                purpose VARCHAR(20) NOT NULL,
-                email TEXT NOT NULL,
-                code_hash TEXT NOT NULL,
-                expires_at TIMESTAMP NOT NULL,
-                attempts INTEGER DEFAULT 0,
-                used BOOLEAN DEFAULT FALSE,
-                created_at TIMESTAMP NOT NULL
-            )""",
-            "CREATE INDEX IF NOT EXISTS email_codes_user_idx ON email_codes (user_id, purpose)",
-            "ALTER TABLE passkeys ADD COLUMN IF NOT EXISTS name TEXT",
-            "ALTER TABLE passkeys ADD COLUMN IF NOT EXISTS last_used_at TIMESTAMP",
-            """CREATE TABLE IF NOT EXISTS recovery_codes (
-                id SERIAL PRIMARY KEY,
-                user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
-                code_hash TEXT NOT NULL,
-                used BOOLEAN DEFAULT FALSE,
-                used_at TIMESTAMP,
-                created_at TIMESTAMP NOT NULL
-            )""",
-            "CREATE INDEX IF NOT EXISTS recovery_codes_user_idx ON recovery_codes (user_id)",
-            """CREATE TABLE IF NOT EXISTS user_sessions (
-                id TEXT PRIMARY KEY,
-                user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
-                created_at TIMESTAMP NOT NULL,
-                last_seen TIMESTAMP NOT NULL,
-                ip TEXT,
-                user_agent TEXT,
-                device TEXT,
-                location TEXT,
-                method VARCHAR(12),
-                completed BOOLEAN DEFAULT FALSE,
-                revoked BOOLEAN DEFAULT FALSE,
-                ended_at TIMESTAMP
-            )""",
-            "CREATE INDEX IF NOT EXISTS user_sessions_user_idx ON user_sessions (user_id, created_at)",
-            "ALTER TABLE users ADD COLUMN IF NOT EXISTS disabled BOOLEAN DEFAULT FALSE",
-            """CREATE TABLE IF NOT EXISTS trusted_devices (
-                id SERIAL PRIMARY KEY,
-                user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
-                token_hash TEXT NOT NULL UNIQUE,
-                device TEXT,
-                ip TEXT,
-                created_at TIMESTAMP NOT NULL,
-                last_used TIMESTAMP,
-                expires_at TIMESTAMP NOT NULL
-            )""",
-            "CREATE INDEX IF NOT EXISTS trusted_devices_user_idx ON trusted_devices (user_id)",
-            """CREATE TABLE IF NOT EXISTS security_events (
-                id SERIAL PRIMARY KEY,
-                at TIMESTAMP NOT NULL,
-                event TEXT NOT NULL,
-                level VARCHAR(10),
-                user_id INTEGER,
-                ip TEXT,
-                details TEXT
-            )""",
-            "CREATE INDEX IF NOT EXISTS security_events_at_idx ON security_events (at)",
-        ]
-        for sql in statements:
-            try:
-                cur.execute(sql)
-                conn.commit()
-            except Exception as e:
-                conn.rollback()
-                app.logger.error(f"Migration step failed: {e} :: {sql[:60]}")
-    finally:
-        reset_connection_context(conn)
-
-
 def init_db():
+    """Bring the schema up to date with Alembic (see migrations/). Never stops the app from starting."""
     try:
-        create_users_table()
-    except psycopg2.OperationalError as e:
+        run_migrations()
+    except Exception as e:
         app.logger.error(
-            "Database setup failed: %s | Check SUPABASE_URL in Render (copy a fresh connection "
+            "Database migration failed: %s | Check SUPABASE_URL in Render (copy a fresh connection "
             "string from Supabase -> Connect, make sure the project isn't paused).", str(e).strip()[:300])
-    except Exception:
-        app.logger.exception("Database setup failed")
+        app.logger.exception("migration traceback")
 
 
 # Runs under gunicorn too (the old code only ran this under `python app.py`)
@@ -716,6 +579,7 @@ def delete_user_everything(user_id):
         ("DELETE FROM recovery_codes WHERE user_id = %s", (user_id,)),
         ("DELETE FROM user_sessions WHERE user_id = %s", (user_id,)),
         ("DELETE FROM trusted_devices WHERE user_id = %s", (user_id,)),
+        ("DELETE FROM oauth_identities WHERE user_id = %s", (user_id,)),
         ("DELETE FROM passkeys WHERE user_id = %s", (user_id,)),
         ("DELETE FROM users WHERE id = %s", (user_id,)),
     ])
@@ -735,25 +599,24 @@ def _post_json(url, payload, headers):
         return 200 <= resp.status < 300
 
 
-def _send_via_resend(to_email, subject, text):
-    return _post_json(
-        "https://api.resend.com/emails",
-        {"from": f"{MAIL_FROM_NAME} <{MAIL_FROM}>", "to": [to_email], "subject": subject, "text": text},
-        {"Authorization": f"Bearer {RESEND_API_KEY}"},
-    )
+def _send_via_resend(to_email, subject, text, html=None):
+    payload = {"from": f"{MAIL_FROM_NAME} <{MAIL_FROM}>", "to": [to_email], "subject": subject, "text": text}
+    if html:
+        payload["html"] = html
+    return _post_json("https://api.resend.com/emails", payload, {"Authorization": f"Bearer {RESEND_API_KEY}"})
 
 
-def _send_via_agentmail(to_email, subject, text):
+def _send_via_agentmail(to_email, subject, text, html=None):
     inbox = urllib.parse.quote(AGENTMAIL_INBOX, safe="@")
-    return _post_json(
-        f"https://api.agentmail.to/v0/inboxes/{inbox}/messages/send",
-        {"to": [to_email], "subject": subject, "text": text},
-        {"Authorization": f"Bearer {AGENTMAIL_API_KEY}"},
-    )
+    payload = {"to": [to_email], "subject": subject, "text": text}
+    if html:
+        payload["html"] = html
+    return _post_json(f"https://api.agentmail.to/v0/inboxes/{inbox}/messages/send", payload,
+                      {"Authorization": f"Bearer {AGENTMAIL_API_KEY}"})
 
 
-def send_email(to_email, subject, text):
-    """Send one plain-text email. Returns True on success."""
+def send_email(to_email, subject, text, html=None):
+    """Send one email (plain text, plus a branded HTML version when given). Returns True on success."""
     if RESEND_API_KEY and MAIL_FROM:
         sender = _send_via_resend
     elif AGENTMAIL_API_KEY and AGENTMAIL_INBOX:
@@ -765,7 +628,7 @@ def send_email(to_email, subject, text):
         app.logger.error("Email is not configured (set AGENTMAIL_API_KEY + AGENTMAIL_INBOX, or RESEND_API_KEY + MAIL_FROM).")
         return False
     try:
-        return sender(to_email, subject, text)
+        return sender(to_email, subject, text, html)
     except urllib.error.HTTPError as e:
         app.logger.error("Email provider rejected the message: %s %s", e.code, e.read()[:300])
     except Exception as e:
@@ -824,13 +687,8 @@ def issue_email_code(user_id, purpose, email):
             "chgemail_old": "change your email address",
             "chgemail_new": "confirm your new email address",
             "chgtotp": "replace your authenticator app"}.get(purpose, "continue")
-    ok = send_email(
-        email,
-        f"Your Secure Login Testing code: {shown}",
-        f"Your verification code is {shown}\n\n"
-        f"Use it to {what}. It expires in 10 minutes.\n\n"
-        "If you didn't ask for this, you can ignore this email.",
-    )
+    text, html = emails.code_email(shown, what, int(EMAIL_CODE_TTL.total_seconds() // 60), ORIGIN)
+    ok = send_email(email, f"Your Secure Login Testing code: {shown}", text, html)
     if not ok:
         return False, "We couldn't send the email. Please try again shortly."
     return True, None
@@ -1044,16 +902,14 @@ def send_alert(email, subject, what):
     """Fire-and-forget security email. Never blocks and never raises."""
     if not email:
         return
-    details = ""
+    details = []
     if has_request_context():
-        details = f"Device: {device_label(request.headers.get('User-Agent'))}\nIP address: {client_ip()}\n"
-    body = (f"{what}\n\nWhen (UTC): {utcnow().strftime('%Y-%m-%d %H:%M')}\n{details}\n"
-            "If this was you, no action is needed.\n"
-            "If it wasn't, reset your password and review your passkeys and signed-in devices right away.")
+        details = [("Device", device_label(request.headers.get("User-Agent"))), ("IP address", client_ip())]
+    text, html = emails.alert_email(what, utcnow().strftime("%Y-%m-%d %H:%M"), details, ORIGIN)
 
     def _go():
         try:
-            send_email(email, f"Security alert: {subject}", body)
+            send_email(email, f"Security alert: {subject}", text, html)
         except Exception:
             app.logger.exception("security alert failed")
     run_async(_go)
@@ -1156,6 +1012,7 @@ def finish_signin(user):
     """Called once the last factor (passkey or recovery code) is accepted."""
     session["passkey_verified"] = True
     session["last_activity"] = utcnow().isoformat()
+    mark_stepup()
     sid, ip = session.get("sid"), client_ip()
     run_async(lambda: _mark_completed(sid))
     link_pending_google(user)
@@ -1306,6 +1163,185 @@ def _verify_assertion(data, passkey, challenge_b64, require_uv=False):
 # ---------------------------------------------------------------------------
 # Account deletion (every factor + typed confirmation)
 # ---------------------------------------------------------------------------
+# ----- Cloudflare Turnstile (human check on sign-up and password reset) ----------
+TURNSTILE_SITE_KEY = _clean_env(os.getenv("TURNSTILE_SITE_KEY"))
+TURNSTILE_SECRET_KEY = _clean_env(os.getenv("TURNSTILE_SECRET_KEY"))
+TURNSTILE_ERROR = "Please complete the human check and try again."
+
+
+def turnstile_enabled():
+    return bool(TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY)
+
+
+def verify_turnstile():
+    """True if the human check passed (or is switched off). If Cloudflare can't be reached the
+    check is skipped, so a Cloudflare outage can't lock people out of password reset."""
+    if not turnstile_enabled():
+        return True
+    token = (request.form.get("cf-turnstile-response") or "").strip()
+    if not token:
+        return False
+    body = urllib.parse.urlencode({"secret": TURNSTILE_SECRET_KEY, "response": token,
+                                   "remoteip": client_ip()}).encode("utf-8")
+    req = urllib.request.Request("https://challenges.cloudflare.com/turnstile/v0/siteverify", data=body,
+                                 headers={"User-Agent": HTTP_UA}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=4) as resp:
+            return bool(json.loads(resp.read().decode("utf-8")).get("success"))
+    except Exception as e:
+        app.logger.warning("Turnstile check unavailable, skipping it: %s", e)
+        return True
+
+
+# ----- step-up: confirm with a passkey again before sensitive changes -----------------
+STEPUP_TTL = timedelta(minutes=max(1, int(os.getenv("STEPUP_MINUTES", "5") or 5)))
+
+
+def stepup_fresh():
+    until = session.get("stepup_until")
+    try:
+        return bool(until) and utcnow() < datetime.fromisoformat(until)
+    except ValueError:
+        return False
+
+
+def mark_stepup():
+    session["stepup_until"] = (utcnow() + STEPUP_TTL).isoformat()
+
+
+def stepup_required(back=None):
+    """Use below the other decorators. `back` is the endpoint to return to after confirming
+    (needed for POST-only routes); GET routes return to themselves."""
+    def decorator(f):
+        @wraps(f)
+        def inner(*args, **kwargs):
+            if not stepup_fresh():
+                session["stepup_next"] = url_for(back) if back else request.full_path.rstrip("?")
+                flash("Please confirm it's you with your passkey first.", "warning")
+                return redirect(url_for("stepup"))
+            return f(*args, **kwargs)
+        return inner
+    return decorator
+
+
+# ----- scheduled cleanup (called by /tasks/cleanup, see .github/workflows/cleanup.yml) --------
+def run_cleanup():
+    """Delete old events, sessions, expired devices and codes, and sign-ups that were never finished."""
+    now = utcnow()
+    days = lambda name, default: timedelta(days=max(1, int(os.getenv(name, default) or default)))
+    jobs = [
+        ("security_events", "FROM security_events WHERE at < %s", now - days("EVENT_RETENTION_DAYS", "180")),
+        ("sessions", "FROM user_sessions WHERE created_at < %s", now - days("SESSION_RETENTION_DAYS", "90")),
+        ("trusted_devices", "FROM trusted_devices WHERE expires_at < %s", now),
+        ("email_codes", "FROM email_codes WHERE created_at < %s", now - timedelta(days=2)),
+        ("unfinished_accounts", "FROM users WHERE email IS NOT NULL AND email_verified = FALSE "
+                                "AND secret IS NULL AND created_at < %s", now - timedelta(hours=24)),
+    ]
+    result = {}
+    for name, where, cutoff in jobs:
+        row = db_run("SELECT COUNT(*) AS n " + where, (cutoff,), fetch="one", admin=True)
+        count = int(row["n"]) if row else 0
+        if count:
+            db_run("DELETE " + where, (cutoff,), admin=True)
+        result[name] = count
+    log_event("cleanup_done", result)
+    return result
+
+
+# ----- Sentry error reports (only when SENTRY_DSN is set) -------------------------------
+SENTRY_DSN = _clean_env(os.getenv("SENTRY_DSN"))
+_sentry_on = False
+
+
+def scrub_sentry_event(event, hint=None):
+    """Remove anything sensitive (form data, cookies, auth headers) before a report leaves the server."""
+    request_part = event.get("request") or {}
+    for key in ("data", "cookies", "query_string"):
+        request_part.pop(key, None)
+    headers = request_part.get("headers")
+    if isinstance(headers, dict):
+        for name in list(headers):
+            if name.lower() in ("cookie", "authorization", "x-csrftoken"):
+                headers[name] = "[removed]"
+    event["request"] = request_part
+    event.pop("user", None)
+    return event
+
+
+def init_sentry():
+    global _sentry_on
+    if not SENTRY_DSN:
+        return False
+    try:
+        import sentry_sdk
+        from sentry_sdk.integrations.flask import FlaskIntegration
+    except ImportError:
+        app.logger.warning("SENTRY_DSN is set but sentry-sdk is not installed")
+        return False
+    sentry_sdk.init(
+        dsn=SENTRY_DSN, integrations=[FlaskIntegration()], send_default_pii=False,
+        traces_sample_rate=float(os.getenv("SENTRY_TRACES", "0") or 0),
+        environment=os.getenv("FLASK_ENV", "production"),
+        release=(os.getenv("RENDER_GIT_COMMIT", "")[:12] or None), before_send=scrub_sentry_event)
+    _sentry_on = True
+    return True
+
+
+def sentry_enabled():
+    return _sentry_on
+
+
+def report_error(exc):
+    """Send an error that the app handled itself (error pages) to Sentry too."""
+    if _sentry_on:
+        try:
+            import sentry_sdk
+            sentry_sdk.capture_exception(exc)
+        except Exception:
+            pass
+
+
+# ----- linked sign-in accounts (GitHub, Microsoft; Google keeps its own column) -------------
+SOCIAL_LABELS = {"github": "GitHub", "microsoft": "Microsoft"}
+SOCIAL_PROVIDERS = tuple(SOCIAL_LABELS)
+SOCIAL_CLIENTS = {p: (_clean_env(os.getenv(f"{p.upper()}_CLIENT_ID")), _clean_env(os.getenv(f"{p.upper()}_CLIENT_SECRET")))
+                  for p in SOCIAL_LABELS}
+
+
+def social_enabled(provider):
+    return all(SOCIAL_CLIENTS.get(provider, ("", "")))
+
+
+def remove_identity(user_id, provider):
+    db_run("DELETE FROM oauth_identities WHERE user_id = %s AND provider = %s", (user_id, provider), admin=True)
+
+
+def get_identity(provider, subject):
+    return db_run("SELECT * FROM oauth_identities WHERE provider = %s AND subject = %s",
+                  (provider, subject), fetch="one", admin=True)
+
+
+def list_identities(user_id):
+    cache, key = _db_cache(), ("identities", user_id)
+    if cache is not None and key in cache:
+        return [dict(r) for r in cache[key]]
+    rows = db_run("SELECT * FROM oauth_identities WHERE user_id = %s ORDER BY id", (user_id,),
+                  fetch="all", admin=True) or []
+    if cache is not None:
+        cache[key] = rows
+    return [dict(r) for r in rows]
+
+
+def add_identity(user_id, provider, subject, email):
+    db_run("INSERT INTO oauth_identities (user_id, provider, subject, email, created_at) "
+           "VALUES (%s, %s, %s, %s, %s)", (user_id, provider, subject, email, utcnow()), admin=True)
+
+
+def login_methods(user):
+    """How many ways this account can sign in (password, Google, GitHub, Microsoft...)."""
+    return int(bool(user.get("password"))) + int(bool(user.get("google_sub"))) + len(list_identities(user["id"]))
+
+
 # ----- breached passwords (Pwned Passwords k-anonymity API) ------------------
 BREACH_MESSAGE = "That password has appeared in a known data breach. Please choose a different one."
 
@@ -1429,6 +1465,7 @@ def admin_required(f):
 DEL_LABELS = {
     "password": "Password",
     "google": "Google account",
+    "social": "Linked account",
     "email": "Email code",
     "totp": "Authenticator code",
     "passkey": "Passkey",
@@ -1437,7 +1474,12 @@ DEL_LABELS = {
 
 
 def del_steps(user):
-    first = "google" if user.get("auth_provider") == "google" else "password"
+    if user.get("auth_provider") == "google":
+        first = "google"
+    elif user.get("auth_provider") in SOCIAL_PROVIDERS and not user.get("password"):
+        first = "social"
+    else:
+        first = "password"
     return [first, "email", "totp", "passkey", "confirm"]
 
 
@@ -1466,6 +1508,9 @@ def start_del_flow(user_id):
 
 def _del_current(user, flow):
     return next((s for s in del_steps(user) if s not in flow["done"]), None)
+
+
+init_sentry()
 
 
 # Everything above is shared with the route modules (underscore names included).

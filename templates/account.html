@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import icon, field, google_logo %}
+{% from "_macros.html" import icon, field, google_logo, social_logo %}
 {% block title %}Account & security - Secure Login Testing{% endblock %}
 {% block page %}dash{% endblock %}
 
@@ -15,7 +15,7 @@
       <h1 data-split>{{ username }}</h1>
       <div class="meta">
         {% if masked_email %}<span class="meta-i">{{ icon('mail') }}{{ masked_email }}</span>{% endif %}
-        <span class="meta-i">{{ icon('shield-check') }}{{ 'Password' if has_password else 'Google' }}{{ ' + Google' if has_password and google_linked else '' }}</span>
+        <span class="meta-i">{{ icon('shield-check') }}{{ 'Password' if has_password else ('Google' if google_linked else 'Linked account') }}{{ ' + Google' if has_password and google_linked else '' }}</span>
         {% if is_admin %}<a class="meta-i" href="{{ url_for('admin') }}">{{ icon('activity') }}Admin</a>{% endif %}
       </div>
     </div>
@@ -70,7 +70,7 @@
       <h3>{{ icon('user-plus') }}Google sign-in</h3>
       {% if google_linked %}
       <p class="sm">A Google account is linked. You can sign in with it.</p>
-      {% if has_password %}
+      {% if login_methods > 1 %}
       <form method="post" action="{{ url_for('google_unlink') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <button type="submit" class="btn btn-ghost btn-sm">{{ icon('ban') }}<span>Unlink Google</span></button>
@@ -81,6 +81,23 @@
       <a class="btn btn-google btn-sm" href="{{ url_for('google_start', intent='link') }}">{{ google_logo() }}<span>Link Google</span></a>
       {% endif %}
     </article>
+    {% for p in social %}
+    <article class="tile reveal" data-tilt="7">
+      <h3>{{ icon('user-plus') }}{{ p.label }} sign-in</h3>
+      {% if p.linked %}
+      <p class="sm">A {{ p.label }} account is linked. You can sign in with it.</p>
+      {% if login_methods > 1 %}
+      <form method="post" action="{{ url_for('social_unlink', provider=p.key) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="btn btn-ghost btn-sm">{{ icon('ban') }}<span>Unlink {{ p.label }}</span></button>
+      </form>
+      {% endif %}
+      {% else %}
+      <p class="sm">Link a {{ p.label }} account to sign in with it too.</p>
+      <a class="btn btn-google btn-sm" href="{{ url_for('social_start', provider=p.key, intent='link') }}">{{ social_logo(p.key) }}<span>Link {{ p.label }}</span></a>
+      {% endif %}
+    </article>
+    {% endfor %}
   </section>
 
   <h2 class="sec-h reveal">Signed-in devices &amp; history</h2>

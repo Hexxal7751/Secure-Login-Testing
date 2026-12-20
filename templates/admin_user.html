@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}{{ u.username }} - Admin - Secure Login Testing{% endblock %}
+{% block page %}dash{% endblock %}
+{% block header_actions %}
+<a class="btn btn-ghost btn-sm" href="{{ url_for('admin') }}">{{ icon('back') }}<span>Admin</span></a>
+{% endblock %}
+{% block content %}
+<div class="wrap">
+  <section class="card hero" data-tilt="2">
+    <div class="card-in stg">
+      <span class="badge"><i class="dot-live"></i>User #{{ u.id }}</span>
+      <h1 data-split>{{ u.username }}</h1>
+      <div class="meta">
+        {% if u.is_admin %}<span class="meta-i">{{ icon('shield-check') }}admin</span>{% endif %}
+        {% if u.disabled %}<span class="meta-i">{{ icon('ban') }}disabled</span>{% endif %}
+        {% if u.locked %}<span class="meta-i">{{ icon('lock') }}locked</span>{% endif %}
+        <span class="meta-i">{{ icon('mail') }}{{ u.email }}{{ '' if u.email_verified else ' (unverified)' }}</span>
+        <span class="meta-i">{{ icon('key') }}{{ u.methods }}</span>
+      </div>
+      {% if not u.is_admin and not u.is_me %}
+      <div class="row-actions">
+        {% for what, label, cls in (('disable', 'Disable', 'btn-danger'), ('enable', 'Enable', 'btn-ghost'), ('unlock', 'Unlock', 'btn-ghost'), ('signout', 'Sign out everywhere', 'btn-ghost')) %}
+        {% if (what == 'disable' and not u.disabled) or (what == 'enable' and u.disabled) or (what == 'unlock' and u.locked) or what == 'signout' %}
+        <form method="post" action="{{ url_for('admin_user_action', uid=u.id, what=what) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button type="submit" class="btn {{ cls }} btn-sm">{{ label }}</button>
+        </form>
+        {% endif %}
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="grid3">
+    <article class="tile"><h3>{{ icon('fingerprint') }}Passkeys</h3><div class="big"><span>{{ u.passkeys }}</span></div></article>
+    <article class="tile"><h3>{{ icon('key') }}Recovery codes left</h3><div class="big"><span>{{ u.recovery_left }}</span></div></article>
+    <article class="tile"><h3>{{ icon('clock') }}Trusted devices</h3><div class="big"><span>{{ u.trusted }}</span></div></article>
+  </section>
+
+  <h2 class="sec-h">Sign-in history</h2>
+  <section class="tile">
+    <ul class="rows">
+      {% for s in sessions %}
+      <li class="row"><div class="row-main">
+        <b>{{ s.device }} {% if s.active %}<span class="pill live">Active</span>{% endif %}</b>
+        <span class="row-sub">{% if s.location %}{{ s.location }} · {% endif %}{{ s.ip }} · via {{ s.method }}</span>
+        <span class="row-sub">Signed in {{ s.created.strftime('%b %d, %H:%M') }} UTC · last seen {{ s.last_seen.strftime('%b %d, %H:%M') }} UTC</span>
+      </div></li>
+      {% else %}
+      <li class="row"><span class="row-sub">No sign-ins recorded.</span></li>
+      {% endfor %}
+    </ul>
+  </section>
+
+  <h2 class="sec-h">Security events</h2>
+  <section class="tile">
+    <div class="row-actions">
+      <a class="btn btn-ghost btn-sm" href="{{ url_for('admin_export_events', days=365, user=u.id) }}">Download this user’s events (CSV)</a>
+    </div>
+    <ul class="rows">
+      {% for e in events %}
+      <li class="row"><div class="row-main">
+        <b>{{ e.event }} <span class="pill {{ 'off' if e.level == 'INFO' else '' }}">{{ e.level }}</span></b>
+        <span class="row-sub">{{ e.at.strftime('%b %d, %H:%M:%S') }} UTC · {{ e.ip or '-' }}</span>
+        <span class="row-sub">{{ e.details }}</span>
+      </div></li>
+      {% else %}
+      <li class="row"><span class="row-sub">No events yet.</span></li>
+      {% endfor %}
+    </ul>
+  </section>
+</div>
+{% endblock %}

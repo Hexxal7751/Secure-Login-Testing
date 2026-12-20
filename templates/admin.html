@@ -31,7 +31,7 @@
       {% for u in users %}
       <li class="row">
         <div class="row-main">
-          <b>{{ u.username }}
+          <b><a href="{{ url_for('admin_user', uid=u.id) }}">{{ u.username }}</a>
             {% if u.is_admin %}<span class="pill">admin</span>{% endif %}
             {% if u.disabled %}<span class="pill off">disabled</span>{% endif %}
             {% if u.locked %}<span class="pill off">locked</span>{% endif %}
@@ -64,6 +64,14 @@
       <input class="mini" name="event" value="{{ event }}" maxlength="40" placeholder="Event, e.g. login_failure" aria-label="Filter by event">
       <button type="submit" class="btn btn-ghost btn-sm">Filter</button>
     </form>
+    <div class="row-actions">
+      <a class="btn btn-ghost btn-sm" href="{{ url_for('admin_export_events', days=30, event=event) }}">Download CSV (30 days)</a>
+      <a class="btn btn-ghost btn-sm" href="{{ url_for('admin_export_events', days=365, event=event) }}">Download CSV (1 year)</a>
+      <form method="post" action="{{ url_for('admin_sentry_test') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="btn btn-ghost btn-sm">Send a test error to Sentry</button>
+      </form>
+    </div>
     <ul class="rows">
       {% for e in events %}
       <li class="row">

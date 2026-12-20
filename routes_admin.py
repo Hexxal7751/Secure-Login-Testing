@@ -4,6 +4,9 @@ Admins are the usernames listed in the ADMIN_USERNAMES environment variable. On 
 sign-in (password/Google, authenticator, passkey) an admin must enter an authenticator code again
 every 15 minutes before any admin page opens.
 """
+import csv
+import io
+
 from core import *  # noqa: F401,F403  (shared app, helpers and imports)
 
 STARTED_AT = utcnow()
@@ -135,6 +138,91 @@ def admin_network():
 
 
 # ---------------------------------------------------------------------------
+# One user: history and events
+# ---------------------------------------------------------------------------
+@app.route("/admin/users/<int:uid>")
+@admin_required
+def admin_user(uid):
+    user = get_user_by_id(uid)
+    if not user:
+        abort(404)
+    now = utcnow()
+    sessions = db_run("SELECT * FROM user_sessions WHERE user_id = %s AND completed = TRUE "
+                      "ORDER BY created_at DESC LIMIT 20", (uid,), fetch="all", admin=True) or []
+    events = db_run("SELECT * FROM security_events WHERE user_id = %s ORDER BY id DESC LIMIT 50",
+                    (uid,), fetch="all", admin=True) or []
+    methods = [m for m, on in (("password", user.get("password")), ("google", user.get("google_sub"))) if on]
+    methods += [i["provider"] for i in list_identities(uid)]
+    info = {
+        "id": uid, "username": user["username"], "email": user.get("email") or "-",
+        "email_verified": bool(user.get("email_verified")), "methods": ", ".join(methods) or "-",
+        "created": user.get("created_at"), "last_login": user.get("last_login"),
+        "disabled": bool(user.get("disabled")),
+        "locked": bool(user.get("account_locked_until") and user["account_locked_until"] > now),
+        "passkeys": len(get_user_passkeys(uid)), "recovery_left": count_recovery_codes(uid),
+        "trusted": len(list_trusted_devices(uid)), "is_admin": user["username"] in ADMIN_USERNAMES,
+        "is_me": uid == session["user_id"],
+    }
+    rows = [{"device": r["device"] or "Unknown device", "ip": r["ip"] or "-", "location": r["location"] or "",
+             "method": r["method"] or "", "created": r["created_at"], "last_seen": r["last_seen"],
+             "active": (not r["revoked"]) and (now - r["last_seen"] < SESSION_IDLE)} for r in sessions]
+    log_event("admin_viewed_user", {"user_id": session["user_id"], "target": uid})
+    return render_template("admin_user.html", u=info, sessions=rows, events=events,
+                           csrf_token=generate_csrf_token())
+
+
+# ---------------------------------------------------------------------------
+# Audit-log export (CSV)
+# ---------------------------------------------------------------------------
+def _csv_safe(value):
+    """Stop spreadsheet formulas: a cell that starts with = + - @ is shown as text."""
+    text = "" if value is None else str(value)
+    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
+
+@app.route("/admin/export/events.csv")
+@admin_required
+@limiter.limit("20 per hour")
+def admin_export_events():
+    days = min(max(request.args.get("days", 30, type=int) or 30, 1), 365)
+    event = re.sub(r"[^a-z_]", "", request.args.get("event", "").lower())[:40]
+    user_id = request.args.get("user", type=int)
+    sql, params = "SELECT * FROM security_events WHERE at > %s", [utcnow() - timedelta(days=days)]
+    if event:
+        sql, params = sql + " AND event = %s", params + [event]
+    if user_id:
+        sql, params = sql + " AND user_id = %s", params + [user_id]
+    rows = db_run(sql + " ORDER BY id DESC LIMIT 50000", tuple(params), fetch="all", admin=True) or []
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["id", "time_utc", "event", "level", "user_id", "ip", "details"])
+    for r in rows:
+        writer.writerow([r["id"], r["at"].strftime("%Y-%m-%d %H:%M:%S") if r["at"] else "", _csv_safe(r["event"]),
+                         _csv_safe(r["level"]), r["user_id"] or "", _csv_safe(r["ip"]), _csv_safe(r["details"])])
+    log_event("audit_exported", {"user_id": session["user_id"], "rows": len(rows), "days": days}, "WARNING")
+    response = make_response(out.getvalue())
+    response.headers["Content-Type"] = "text/csv; charset=utf-8"
+    response.headers["Content-Disposition"] = f'attachment; filename="security-events-{days}d.csv"'
+    return response
+
+
+# ---------------------------------------------------------------------------
+# Check that error reporting (Sentry) works
+# ---------------------------------------------------------------------------
+@app.route("/admin/sentry-test", methods=["POST"])
+@admin_required
+def admin_sentry_test():
+    if not validate_csrf_token():
+        flash("Invalid request. Please try again.", "error")
+    elif not sentry_enabled():
+        flash("Sentry is off. Set SENTRY_DSN in Render and redeploy.", "warning")
+    else:
+        report_error(RuntimeError("Sentry test triggered by an admin"))
+        flash("Test error sent. It should appear in Sentry within a minute.", "success")
+    return redirect(url_for("admin"))
+
+
+# ---------------------------------------------------------------------------
 # Public status page
 # ---------------------------------------------------------------------------
 def _status():
@@ -149,6 +237,7 @@ def _status():
         db_ok = False
     email_ok = bool((AGENTMAIL_API_KEY and AGENTMAIL_INBOX) or (RESEND_API_KEY and MAIL_FROM))
     data = {
+        "ok": db_ok,
         "status": "operational" if db_ok else "degraded",
         "checks": {"web": True, "database": db_ok, "email": email_ok, "google_sign_in": bool(GOOGLE_CLIENT_ID)},
         "uptime_seconds": int((now - STARTED_AT).total_seconds()),

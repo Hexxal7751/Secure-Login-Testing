@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Offline - Secure Login Testing{% endblock %}
+{% block content %}
+<div class="auth">
+  <section class="card err-card" data-tone="warn">
+    <div class="card-in stg">
+      <div class="hero-ic">{{ icon('alert') }}</div>
+      <h1>You’re offline</h1>
+      <p class="sub">Secure Login Testing needs a connection to keep your account safe. Check your network and try again.</p>
+      <a href="/" class="btn btn-primary btn-block">Try again</a>
+    </div>
+  </section>
+</div>
+{% endblock %}

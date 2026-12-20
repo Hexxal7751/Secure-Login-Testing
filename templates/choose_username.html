@@ -8,11 +8,11 @@
     <div class="card-in stg">
       <div class="hero-ic">{{ icon('user-plus') }}</div>
       <h1 data-split>Choose a username</h1>
-      <p class="sub">Google confirmed <strong>{{ masked_email }}</strong>. Pick a username to finish creating your account.</p>
+      <p class="sub">{% set pl = provider_label or 'Google' %}{% if masked_email %}{{ pl }} confirmed <strong>{{ masked_email }}</strong>. Pick a username to finish creating your account.{% else %}You signed in with {{ pl }}. Pick a username to finish creating your account.{% endif %}</p>
 
       {% if error %}<div class="alert" role="alert">{{ icon('alert') }}<span>{{ error }}</span></div>{% endif %}
 
-      <form method="post" action="{{ url_for('register_google') }}" class="stg2" novalidate>
+      <form method="post" action="{{ form_action or url_for('register_google') }}" class="stg2" novalidate>
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         {{ field('username', 'username', 'Username', 'text', 'user', 'username', 'autofocus minlength="3" maxlength="20" pattern="[a-zA-Z0-9_]{3,20}" data-check="' ~ url_for('check_username', username='USERNAME') ~ '"') }}
         <p class="hint" data-user-hint>3–20 characters: letters, numbers and underscores.</p>

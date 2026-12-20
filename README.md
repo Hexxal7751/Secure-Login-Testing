@@ -29,6 +29,14 @@ A Flask authentication demo with **username + password or Google sign-in**, **TO
 - **Admin dashboard** (users, locked/disabled accounts, recent security events, disable/enable/unlock/sign out), protected by an extra authenticator check
 - **Download my data** as JSON, and a public **status page** (`/status`, `/status.json`)
 - **Light/dark theme** and a **language switch** (English, Spanish, French)
+- **Step-up confirmation**: the passkey is asked again before changing email/password/authenticator, removing a passkey, regenerating recovery codes, exporting data or linking/unlinking accounts
+- **GitHub and Microsoft sign-in** next to Google (linked by account id, never merged by email)
+- **Cloudflare Turnstile** human check on sign-up and password reset (optional)
+- **Branded HTML emails** for codes and security alerts
+- **Admin extras**: per-user history and events, audit-log CSV export, Sentry test button
+- **Privacy and Terms pages** and a **scheduled cleanup** of old events, sessions and codes
+- **Installable app (PWA)** with an offline page
+- **Database migrations (Alembic)**, **Dependabot** and **CodeQL**, **Sentry** error reports, nightly **encrypted backups**
 - **Searchable logs**, per-page timing lines, automated tests and GitHub Actions
 - **Account deletion** that re-checks every factor (password or Google, email code, TOTP, passkey) and ends with a typed confirmation
 - **Rate limiting** and a temporary **account lockout** after repeated failed logins
@@ -102,6 +110,19 @@ GOOGLE_CLIENT_SECRET=GOCSPX-xxxx
 # PROXY_HOPS=1                 or: how many proxies sit in front of the app
 # ADMIN_USERNAMES=you          comma-separated usernames that may open /admin
 # LOG_TO_FILE=1                also write logs/security.log
+# --- New in this version (all optional, see docs/SETUP.md) ---------------------
+# CRON_SECRET=...              lets the daily cleanup job call /tasks/cleanup
+# TURNSTILE_SITE_KEY=...       Cloudflare Turnstile human check
+# TURNSTILE_SECRET_KEY=...
+# GITHUB_CLIENT_ID=...         GitHub sign-in
+# GITHUB_CLIENT_SECRET=...
+# MICROSOFT_CLIENT_ID=...      Microsoft sign-in
+# MICROSOFT_CLIENT_SECRET=...
+# SENTRY_DSN=...               error reports to Sentry
+# STEPUP_MINUTES=5             how long a passkey confirmation lasts
+# EVENT_RETENTION_DAYS=180     delete security events older than this
+# SESSION_RETENTION_DAYS=90    delete sign-in history older than this
+# AUTO_MIGRATE=false           run `alembic upgrade head` yourself instead of at startup
 # DB_POOL_MAX=5                database connections kept open per worker (default 5)
 # WEB_CONCURRENCY=2            gunicorn worker processes (default 2)
 # WEB_THREADS=4                threads per worker (default 4)
@@ -181,6 +202,11 @@ There is no separate admin login. An admin is a normal account that is listed in
 - Every page writes a line such as `REQ GET /verify-totp 200 ms=412 db_ms=230 db_n=3` to the logs. Search Render's logs for `SLOW` to find pages over 1.5 seconds. If `db_ms` is large, the database is far away: put the Render service in the same region as your Supabase project (look at the host in `SUPABASE_URL`, e.g. `aws-0-us-west-1` is US West).
 - If `REDIS_URL` is set but unreachable the rate limiter now gives up after 2 seconds instead of hanging every page.
 
+## 📘 Guides
+
+- [docs/SETUP.md](docs/SETUP.md): step-by-step setup for Turnstile, GitHub/Microsoft sign-in, Sentry, uptime alerts, cleanup and GitHub security features
+- [docs/BACKUP_AND_RESTORE.md](docs/BACKUP_AND_RESTORE.md): nightly encrypted backups and how to restore
+
 ## 🧪 Tests
 
 ```bash
@@ -200,6 +226,15 @@ routes_account.py           Account hub, deletion, password reset, recovery code
 routes_misc.py              Logout and error pages
 routes_admin.py             Admin pages, network check, public status page
 gunicorn.conf.py            Worker/thread settings (picked up automatically by gunicorn)
+routes_social.py           GitHub and Microsoft sign-in
+routes_pages.py            Privacy, terms, offline page, app manifest, service worker, cleanup call
+emails.py                  Branded HTML and text emails
+icons.py                   App icons, drawn on demand
+db_migrate.py              Runs Alembic migrations at startup
+alembic.ini, migrations/   Database migrations (schema history)
+scripts/db_smoke.py        Database check used by CI
+docs/                      Setup and backup guides
+.github/                   Tests, CodeQL, Dependabot, cleanup and backup workflows
 i18n.py                     Language switch engine
 translations_es.py          Spanish texts
 translations_fr.py          French texts

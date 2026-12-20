@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import icon, field, otp_form, google_logo %}
+{% from "_macros.html" import icon, field, otp_form, google_logo, social_logo %}
 {% block title %}Delete account - Secure Login Testing{% endblock %}
 {% block page %}delete{% endblock %}
 
@@ -39,6 +39,10 @@
       {% elif current == 'google' %}
       <p class="note">Sign in with the Google account linked to this profile to continue.</p>
       <a class="btn btn-google btn-block" href="{{ url_for('google_start', intent='delete') }}">{{ google_logo() }}<span>Confirm with Google</span></a>
+
+      {% elif current == 'social' %}
+      <p class="note">Sign in with the {{ social_label }} account linked to this profile to continue.</p>
+      <a class="btn btn-google btn-block" href="{{ url_for('social_start', provider=social_provider, intent='delete') }}">{{ social_logo(social_provider) }}<span>Confirm with {{ social_label }}</span></a>
 
       {% elif current == 'email' %}
       {% if code_sent %}

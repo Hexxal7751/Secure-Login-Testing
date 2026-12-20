@@ -50,7 +50,7 @@ ERROR_PAGES = {
     504: ("Gateway timeout", "The server took too long to respond. Try again in a moment.", "server", "danger"),
 }
 
-JSON_PREFIXES = ("/passkey/", "/account/delete/passkey/", "/check-username")
+JSON_PREFIXES = ("/passkey/", "/account/delete/passkey/", "/account/stepup/passkey/", "/check-username")
 
 
 def _wants_json():
@@ -85,6 +85,7 @@ def render_error(code, extra_headers=None):
 @app.errorhandler(psycopg2.OperationalError)
 def handle_db_down(e):
     app.logger.error("Database unavailable: %s", str(e).strip()[:300])
+    report_error(e)
     return render_error(503)
 
 
@@ -94,6 +95,7 @@ def handle_any_exception(e):
         # 404 / 405 / 429 (rate limiter) and friends
         return render_error(e.code or 500, e.get_headers())
     app.logger.exception("Unhandled exception")
+    report_error(e)
     return render_error(500)
 
 

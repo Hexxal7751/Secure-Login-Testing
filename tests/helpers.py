@@ -13,7 +13,7 @@ from psycopg2 import errors as pg_errors
 import app as entry  # noqa: F401  (also runs the "is every file complete" check)
 
 MODULES = [importlib.import_module(n) for n in
-           ("core", "routes_auth", "routes_account", "routes_admin", "routes_misc")]
+           ("core", "routes_auth", "routes_account", "routes_admin", "routes_misc", "routes_social", "routes_pages")]
 UA_PHONE = ("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) "
             "Chrome/157.0.0.0 Mobile Safari/537.36")
 UA_PC = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -43,7 +43,8 @@ A.app.config["SESSION_COOKIE_SECURE"] = False   # the test client talks plain ht
 ROOT = __import__("os").path.dirname(__import__("os").path.dirname(__import__("os").path.abspath(__file__)))
 # the real functions, kept so tests can still reach them after setup() replaces some with fakes
 REAL = types.SimpleNamespace(password_breached=A.password_breached, geo_lookup=A.geo_lookup,
-                            db_exec=A._db_exec, db_exec_batch=A._db_exec_batch)
+                            db_exec=A._db_exec, db_exec_batch=A._db_exec_batch,
+                            send_email=A.send_email)
 
 SCHEMA = """
 CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT UNIQUE NOT NULL, password TEXT, secret TEXT,
@@ -63,6 +64,8 @@ CREATE TABLE user_sessions (id TEXT PRIMARY KEY, user_id INTEGER, created_at TIM
   revoked BOOLEAN DEFAULT 0, ended_at TIMESTAMP);
 CREATE TABLE trusted_devices (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, token_hash TEXT UNIQUE,
   device TEXT, ip TEXT, created_at TIMESTAMP, last_used TIMESTAMP, expires_at TIMESTAMP);
+CREATE TABLE oauth_identities (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, provider TEXT, subject TEXT,
+  email TEXT, created_at TIMESTAMP, UNIQUE (provider, subject));
 CREATE TABLE security_events (id INTEGER PRIMARY KEY AUTOINCREMENT, at TIMESTAMP, event TEXT, level TEXT,
   user_id INTEGER, ip TEXT, details TEXT);
 """
@@ -85,7 +88,8 @@ class Env:
         A._db_exec, A._db_exec_batch = self._run, self._batch   # the lowest layer: caches/logging stay real
         A._SESSION_OK.clear()
         A.run_async = lambda fn: fn()                      # background jobs run inline
-        A.send_email = lambda to, subject, text: (self.mails.append((to, subject, text)) or True)
+        self.mail_html = []
+        A.send_email = lambda to, subject, text, html=None: (self.mails.append((to, subject, text)) or self.mail_html.append(html) or True)
         A.password_breached = lambda raw: False
         A.geo_lookup = REAL.geo_lookup
         A.bytes_to_base64url = lambda b: b.decode() if isinstance(b, bytes) else b
@@ -93,6 +97,11 @@ class Env:
         A._verify_assertion = lambda *a, **k: types.SimpleNamespace(new_sign_count=5)
         A.verify_registration_response = self._fake_registration
         A.PROXY_HOPS, A.CLIENT_IP_HEADER = 1, ""
+        A.TURNSTILE_SITE_KEY = A.TURNSTILE_SECRET_KEY = ""
+        for key in list(A.SOCIAL_CLIENTS):
+            A.SOCIAL_CLIENTS[key] = ("", "")
+        A.CRON_SECRET = ""
+        A._sentry_on = False
         A._status_cache.update(at=None, data=None)
         A._GEO_CACHE.clear()
 

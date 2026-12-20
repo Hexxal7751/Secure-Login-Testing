@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import icon, stepper, field, google_logo %}
+{% from "_macros.html" import icon, stepper, field, google_logo, social_buttons, turnstile %}
 {% block title %}Register - Secure Login Testing{% endblock %}
 {% block content %}
 <div class="auth">
@@ -12,8 +12,9 @@
 
       {% if error %}<div class="alert" role="alert">{{ icon('alert') }}<span>{{ error }}</span></div>{% endif %}
 
-      {% if google_enabled %}
-      <a class="btn btn-google btn-block" href="{{ url_for('google_start') }}">{{ google_logo() }}<span>Sign up with Google</span></a>
+      {% if google_enabled or social_providers %}
+      {% if google_enabled %}<a class="btn btn-google btn-block" href="{{ url_for('google_start') }}">{{ google_logo() }}<span>Sign up with Google</span></a>{% endif %}
+      {{ social_buttons(social_providers, 'Sign up') }}
       <div class="or" aria-hidden="true"><span>or use a password</span></div>
       {% endif %}
 
@@ -26,7 +27,9 @@
         <div class="meter" data-meter data-s="0" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
         <p class="hint" data-meter-label>Use at least 8 characters</p>
         <p class="caps" data-caps>{{ icon('alert') }} Caps Lock is on</p>
+        {{ turnstile(turnstile_site_key, csp_nonce) }}
         <button type="submit" class="btn btn-primary btn-block">{{ icon('user-plus') }}<span>Create account</span>{{ icon('arrow', 'ic-go') }}</button>
+        <p class="hint">By creating an account you agree to the <a href="{{ url_for('terms') }}">Terms</a> and the <a href="{{ url_for('privacy') }}">Privacy Policy</a>.</p>
       </form>
 
       <p class="alt">Already have an account? <a href="{{ url_for('login') }}">Sign in</a></p>

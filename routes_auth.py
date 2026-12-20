@@ -83,6 +83,8 @@ def register():
     if request.method == "POST":
         if not validate_csrf_token():
             error = "Invalid request. Please try again."
+        elif not verify_turnstile():
+            error = TURNSTILE_ERROR
         else:
             username = request.form.get("username", "").strip()
             email = request.form.get("email", "").strip().lower()

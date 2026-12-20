@@ -38,6 +38,23 @@ This document describes what the application actually implements, and what it do
 - Admins are the usernames in `ADMIN_USERNAMES`. They must be fully signed in and re-enter an authenticator code every 15 minutes; admins can't be disabled from the admin page
 - Security events are stored in the database (shown to admins, included in a user's own data export) and written as searchable log lines
 
+### Step-up confirmation
+- Sensitive actions (change email/password/authenticator, remove a passkey, regenerate recovery codes, export data, link or unlink a sign-in account) need a passkey check (with user verification) within the last 5 minutes (`STEPUP_MINUTES`). A fresh passkey sign-in counts, so you are not asked straight after signing in
+
+### Human check (Cloudflare Turnstile)
+- Optional on sign-up and password reset. The server verifies the token with Cloudflare; if Cloudflare can't be reached the check is skipped so nobody is locked out of password reset
+
+### GitHub and Microsoft sign-in
+- Accounts are matched by the provider's account id, never by email. Microsoft's email claim is treated as unverified (our own email code is sent). A social sign-in is never merged into an existing account because the emails match: the owner links it from Account & security after a full sign-in and a step-up check
+- The last remaining way to sign in cannot be unlinked
+
+### Operations
+- Schema changes are Alembic migrations (`migrations/`), tested on a real Postgres in CI. Dependabot and CodeQL watch dependencies and code
+- Scheduled cleanup removes old security events, sign-in history, expired devices and codes (`/tasks/cleanup`, protected by `CRON_SECRET`, compared in constant time)
+- Sentry (optional) receives errors with form data, cookies and authorization headers removed
+- Nightly database backups are encrypted with AES-256 before upload (see docs/BACKUP_AND_RESTORE.md)
+- Admin audit-log export neutralises spreadsheet formulas (cells starting with `= + - @`)
+
 ### Recovery codes
 - 8 random codes (10 characters from a no-look-alike alphabet), shown once and stored only as HMAC hashes; each works once
 - A code replaces one factor (authenticator or passkey) and is rate-limited; 5 wrong tries end the session

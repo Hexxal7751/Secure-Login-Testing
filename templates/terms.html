@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Terms - Secure Login Testing{% endblock %}
+{% block content %}
+<div class="auth wide">
+  <section class="card">
+    <div class="card-in prose">
+      <h1>Terms of Use</h1>
+      <p><em>Secure Login Testing is a demonstration project, provided as is. These short terms are a starting point and not legal advice.</em></p>
+      <h2>Using the service</h2>
+      <ul>
+        <li>You must give accurate information and keep your sign-in methods (password, authenticator, passkeys, recovery codes) safe.</li>
+        <li>Don't attack, overload or try to get around the security of the service, and don't use it to harm others.</li>
+        <li>We may disable accounts that break these rules or that look compromised.</li>
+      </ul>
+      <h2>No guarantees</h2>
+      <ul>
+        <li>The service may change, be unavailable or lose data, because it is a test project. Don't store anything you can't lose.</li>
+        <li>To the extent the law allows, the maker is not liable for losses from using it.</li>
+      </ul>
+      <h2>Your account</h2>
+      <ul>
+        <li>You can delete your account at any time from <b>Account &amp; security</b>.</li>
+        <li>How data is handled is described in the <a href="{{ url_for('privacy') }}">Privacy Policy</a>.</li>
+        <li>These terms may change; continuing to use the service means you accept the new version.</li>
+      </ul>
+    </div>
+  </section>
+</div>
+{% endblock %}

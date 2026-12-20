@@ -1,0 +1,42 @@
+name: backup
+
+# Every night: dumps the database, encrypts it and keeps it for 14 days as a workflow artifact.
+# The repository is public, so the dump is ENCRYPTED before it is uploaded. Never remove that step.
+on:
+  schedule:
+    - cron: "30 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dump:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the secrets
+        env:
+          DB_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          test -n "$DB_URL" && test -n "$PASSPHRASE" || { echo "Set BACKUP_DATABASE_URL and BACKUP_PASSPHRASE (see docs/BACKUP_AND_RESTORE.md)"; exit 1; }
+      - name: Dump the database
+        env:
+          DB_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+        run: |
+          docker run --rm postgres:17 pg_dump "$DB_URL" --format=custom --no-owner --no-privileges --schema=public > backup.dump
+          test -s backup.dump
+      - name: Encrypt it
+        env:
+          PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          gpg --batch --yes --pinentry-mode loopback --symmetric --cipher-algo AES256 \
+              --passphrase "$PASSPHRASE" -o "backup-$(date -u +%F).dump.gpg" backup.dump
+          shred -u backup.dump
+      - name: Keep it for 14 days
+        uses: actions/upload-artifact@v4
+        with:
+          name: database-backup
+          path: backup-*.dump.gpg
+          retention-days: 14
+          if-no-files-found: error

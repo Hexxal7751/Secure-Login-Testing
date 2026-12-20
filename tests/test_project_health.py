@@ -12,8 +12,8 @@ import jinja2
 
 from helpers import A, MODULES, ROOT, setup
 
-PY_FILES = ("app", "core", "routes_auth", "routes_account", "routes_admin", "routes_misc",
-            "i18n", "translations_es", "translations_fr")
+PY_FILES = ("app", "core", "routes_auth", "routes_account", "routes_admin", "routes_misc", "routes_social",
+            "routes_pages", "emails", "db_migrate", "icons", "i18n", "translations_es", "translations_fr")
 MAX_CHARS = 90_000      # files above ~100,000 characters get cut off when copied on a phone
 
 

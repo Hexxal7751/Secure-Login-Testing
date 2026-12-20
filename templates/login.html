@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import icon, stepper, field, google_logo %}
+{% from "_macros.html" import icon, stepper, field, google_logo, social_buttons, turnstile %}
 {% block title %}Login - Secure Login Testing{% endblock %}
 {% block content %}
 <div class="auth">
@@ -12,8 +12,9 @@
 
       {% if error %}<div class="alert" role="alert">{{ icon('alert') }}<span>{{ error }}</span></div>{% endif %}
 
-      {% if google_enabled %}
-      <a class="btn btn-google btn-block" href="{{ url_for('google_start') }}">{{ google_logo() }}<span>Continue with Google</span></a>
+      {% if google_enabled or social_providers %}
+      {% if google_enabled %}<a class="btn btn-google btn-block" href="{{ url_for('google_start') }}">{{ google_logo() }}<span>Continue with Google</span></a>{% endif %}
+      {{ social_buttons(social_providers, 'Continue') }}
       <div class="or" aria-hidden="true"><span>or</span></div>
       {% endif %}
 
